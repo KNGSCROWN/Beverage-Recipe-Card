@@ -113,9 +113,9 @@
         .sc, .sc * { box-sizing:border-box; }
         .sc.flat { border-radius:0; }
         .sc-hd { flex:none; padding:14px 22px 0; position:relative; z-index:1; }
-        .sc-wm { position:absolute; right:10px; bottom:10px; width:200px; height:auto; opacity:.08; z-index:0; pointer-events:none; }
+        .sc-wm { position:absolute; right:10px; bottom:10px; width:200px; height:auto; opacity:.06; z-index:0; pointer-events:none; }
         .sc.port .sc-wm { width:140px; }
-        .sc:not(.nomethod) .sc-wm { opacity:.055; }   /* even quieter when it sits behind the steps */
+        .sc:not(.nomethod) .sc-wm { opacity:.05; }   /* even quieter when it sits behind the steps */
         .sc-top { display:flex; justify-content:space-between; align-items:flex-start; font-family:var(--serif); font-style:italic; font-size:12px; color:var(--muted); }
         .sc-logo { display:block; height:32px; width:auto; }
         .sc-top b { font-family:var(--sans); font-style:normal; font-size:7.5px; letter-spacing:.16em; text-transform:uppercase; font-weight:700; color:var(--ink); }
@@ -507,6 +507,7 @@
                 <div class="flex items-center gap-3 flex-wrap">
                     <span>Photo</span>
                     <select id="scFocus" onchange="renderSmallPreview()" class="sel" style="padding-top:.35rem;padding-bottom:.35rem" aria-label="Photo focus">
+                        <option value="auto">Focus: auto (find the drink)</option>
                         <option value="center">Focus: center</option>
                         <option value="top">Focus: top</option>
                         <option value="bottom">Focus: bottom</option>
@@ -1893,7 +1894,7 @@
                 for (let i = 0; i < list.length; i++) {
                     if (bookCancelled) break;
                     msg.textContent = 'Creating small cards... ' + (i + 1) + ' of ' + list.length;
-                    const out = await renderSmallCanvas(list[i], opts, 3);
+                    const out = await renderSmallCanvas(list[i], Object.assign({}, opts, smallPhotoPref(list[i])), 3);
                     if (asPng) {
                         let nm = ((fullName(list[i]) || 'Recipe') + ' - Small Card').replace(/[\\\/:*?"<>|]/g, '-');
                         usedNames[nm] = (usedNames[nm] || 0) + 1;
@@ -2004,10 +2005,105 @@
             const m = document.getElementById('smallModal');
             if (m && !m.classList.contains('hidden')) renderSmallPreview();
         }
-        let smallOpts = { method: false, price: false, note: '', stepsText: null, focus: 'center', full: false };
+        let smallOpts = { method: false, price: false, note: '', stepsText: null, focus: 'auto', full: false };
         // Where the photo is anchored when it has to be cropped: [x, y] as fractions (0 = left/top, 1 = right/bottom)
         const SMALL_FOCUS = { center: [0.5, 0.5], top: [0.5, 0], bottom: [0.5, 1], left: [0, 0.5], right: [1, 0.5] };
-        function smallFocusXY(o) { return SMALL_FOCUS[(o && o.focus) || 'center'] || SMALL_FOCUS.center; }
+        function smallFocusXY(o) { return SMALL_FOCUS[(o && o.focus)] || SMALL_FOCUS.center; }   // 'auto' starts centered; the real spot is set after the photo is analysed
+
+        // ---- Auto focus: find where the drink is in the photo so the crop does not cut it off ----
+        const smallPhotoInfo = {};   // url -> { t, b, l, r (0..1 of the photo), w, h } or null
+        async function analyzeSmallPhoto(url) {
+            if (!url) return null;
+            if (url in smallPhotoInfo) return smallPhotoInfo[url];
+            let info = null;
+            try {
+                if (!photoCache[url]) {
+                    const res = await fetch(url, { referrerPolicy: 'no-referrer' });
+                    if (!res.ok) throw new Error('HTTP ' + res.status);
+                    photoCache[url] = await blobToDataUrl(await res.blob());
+                }
+                const im = await new Promise(function (resolve) {
+                    const x = new Image(); x.onload = function () { resolve(x); }; x.onerror = function () { resolve(null); }; x.src = photoCache[url];
+                });
+                if (im && im.naturalWidth) {
+                    const sc = Math.min(1, 140 / Math.max(im.naturalWidth, im.naturalHeight));
+                    const w = Math.max(8, Math.round(im.naturalWidth * sc)), h = Math.max(8, Math.round(im.naturalHeight * sc));
+                    const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+                    const cx = cv.getContext('2d', { willReadFrequently: true });
+                    cx.drawImage(im, 0, 0, w, h);
+                    const d = cx.getImageData(0, 0, w, h).data;
+                    const px = function (x, y) { const i = (y * w + x) * 4; return [d[i], d[i + 1], d[i + 2], d[i + 3]]; };
+                    // background = median colour of the photo's border
+                    const edge = [];
+                    for (let x = 0; x < w; x++) { edge.push(px(x, 0)); edge.push(px(x, h - 1)); }
+                    for (let y = 0; y < h; y++) { edge.push(px(0, y)); edge.push(px(w - 1, y)); }
+                    const med = function (k) { const a = edge.map(function (e) { return e[k]; }).sort(function (m, n) { return m - n; }); return a[a.length >> 1]; };
+                    const bg = [med(0), med(1), med(2)];
+                    const rowN = new Array(h).fill(0), colN = new Array(w).fill(0);
+                    let total = 0;
+                    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+                        const p = px(x, y);
+                        const dist = p[3] < 40 ? 0 : Math.sqrt(Math.pow(p[0] - bg[0], 2) + Math.pow(p[1] - bg[1], 2) + Math.pow(p[2] - bg[2], 2));
+                        if (dist > 38) { rowN[y]++; colN[x]++; total++; }
+                    }
+                    const cover = total / (w * h);
+                    if (cover > 0.03 && cover < 0.8) {   // clear subject on a plain background
+                        const rowOn = rowN.map(function (n) { return n >= Math.max(2, w * 0.02); });
+                        const colOn = colN.map(function (n) { return n >= Math.max(2, h * 0.02); });
+                        // runs of content rows; a thin last run after a gap is a printed caption, not part of the drink
+                        const runs = []; let st = -1, gap = 0;
+                        for (let y = 0; y < h; y++) {
+                            if (rowOn[y]) { if (st < 0) st = y; gap = 0; }
+                            else if (st >= 0) { gap++; if (gap > h * 0.02) { runs.push([st, y - gap]); st = -1; gap = 0; } }
+                        }
+                        if (st >= 0) runs.push([st, h - 1 - gap + (rowOn[h - 1] ? gap : 0)]);
+                        if (runs.length > 1) {
+                            const last = runs[runs.length - 1];
+                            if ((last[1] - last[0] + 1) < h * 0.08 && last[0] > h * 0.8) runs.pop();
+                        }
+                        if (runs.length) {
+                            const t = runs[0][0], b = runs[runs.length - 1][1];
+                            const l = colOn.indexOf(true), r = colOn.lastIndexOf(true);
+                            if (b > t && r > l) info = { t: t / h, b: (b + 1) / h, l: l / w, r: (r + 1) / w, w: im.naturalWidth, h: im.naturalHeight };
+                        }
+                    }
+                }
+            } catch (e) { console.warn('Photo analysis skipped:', e); }
+            smallPhotoInfo[url] = info;
+            return info;
+        }
+        // Focus (0..1 in x and y) that centres the subject in the visible part of a cropped photo
+        function smallAutoFocus(info, boxW, boxH) {
+            if (!info || !boxW || !boxH) return [0.5, 0.5];
+            const sc = Math.max(boxW / info.w, boxH / info.h);
+            const vx = Math.min(1, boxW / (info.w * sc)), vy = Math.min(1, boxH / (info.h * sc));
+            const pick = function (a, b, v) {
+                if (v >= 0.999) return 0.5;
+                const s = Math.min(1 - v, Math.max(0, (a + b) / 2 - v / 2));
+                return s / (1 - v);
+            };
+            return [pick(info.l, info.r, vx), pick(info.t, info.b, vy)];
+        }
+        // Remembered per recipe (this browser only): photo focus and "show full photo"
+        function smallPrefKey(r) { return [r && r.sheetName || '', r && r.name || '', r && r.temp || '', r && r.size || ''].join('|'); }
+        function smallPhotoPrefs() { try { return JSON.parse(localStorage.getItem('bc_small_photo_prefs') || '{}') || {}; } catch (e) { return {}; } }
+        function smallPhotoPref(r) { const p = smallPhotoPrefs()[smallPrefKey(r)]; return p ? { focus: p.focus || 'auto', full: !!p.full } : {}; }
+        function saveSmallPhotoPref(r, o) {
+            if (!r) return;
+            try {
+                const all = smallPhotoPrefs(), k = smallPrefKey(r);
+                if (o.focus === 'auto' && !o.full) delete all[k]; else all[k] = { focus: o.focus, full: !!o.full };
+                localStorage.setItem('bc_small_photo_prefs', JSON.stringify(all));
+            } catch (e) { /* storage can be unavailable; the settings still work for this session */ }
+        }
+        // Set the crop position on the preview photo once its box has its final size
+        async function applySmallPhotoFocus(card, r, o) {
+            const photo = card.querySelector('.sc-photo'), img = photo && photo.querySelector('img');
+            if (!img || o.full) return;
+            let f = smallFocusXY(o);
+            if (o.focus === 'auto') f = smallAutoFocus(await analyzeSmallPhoto(r.image), photo.offsetWidth, photo.offsetHeight);
+            img.style.objectPosition = (f[0] * 100) + '% ' + (f[1] * 100) + '%';
+        }
         let smallStepsDirty = false;
         let smallToken = 0;
 
@@ -2227,6 +2323,7 @@
             smallOpts.stepsText = smallStepsDirty ? document.getElementById('scSteps').value : null;
             smallOpts.focus = document.getElementById('scFocus').value;
             smallOpts.full = document.getElementById('scFull').checked;
+            saveSmallPhotoPref(currentRecipe, smallOpts);
         }
 
         function scaleSmallPreview() {
@@ -2255,6 +2352,7 @@
             ready.then(function () {
                 if (token !== smallToken) return;
                 const res = fitSmallCard(card);
+                applySmallPhotoFocus(card, currentRecipe, smallOpts);
                 document.getElementById('scMsg').textContent = res.methodDropped
                     ? 'The steps are too long for this card, so they were left out. Shorten them in the Steps box below to fit them in.'
                     : '';
@@ -2272,6 +2370,8 @@
             document.getElementById('scSteps').value = smallSteps(currentRecipe).join('\n');
             setSmallShape(smallLand);
             document.getElementById('scNote').value = smallOpts.note;
+            const pref = Object.assign({ focus: 'auto', full: false }, smallPhotoPref(currentRecipe));
+            smallOpts.focus = pref.focus; smallOpts.full = pref.full;
             document.getElementById('scFocus').value = smallOpts.focus;
             document.getElementById('scFull').checked = smallOpts.full;
             document.getElementById('smallModal').classList.remove('hidden');
@@ -2346,7 +2446,7 @@
                     const x = (pr.left - cr.left) * k, y = (pr.top - cr.top) * k, w = pr.width * k, h = pr.height * k, rad = 28 * k;
                     const sc = (o.full ? Math.min : Math.max)(w / photoImg.naturalWidth, h / photoImg.naturalHeight);
                     const dw = photoImg.naturalWidth * sc, dh = photoImg.naturalHeight * sc;
-                    const fxy = smallFocusXY(o);
+                    const fxy = (o.focus === 'auto' || o.focus == null) ? smallAutoFocus(await analyzeSmallPhoto(r.image), pr.width, pr.height) : smallFocusXY(o);
                     const ctx = canvas.getContext('2d');
                     ctx.save();
                     ctx.beginPath();
@@ -2941,13 +3041,19 @@
                     if (!rec.name && d.draft.name) document.getElementById('myName').value = d.draft.name;
                     if (rec.category === '' && d.draft.category) document.getElementById('myCat').value = d.draft.category;
                     if (!rec.prepTime && d.draft.prepTime) document.getElementById('myPrep').value = d.draft.prepTime;
-                    document.getElementById('mySteps').value = (d.draft.steps || []).map(function (s, i) { return (i + 1) + '. ' + s; }).join('\n');
-                    document.getElementById('myNotes').value = (d.draft.notes || []).join('\n');
+                    // Never replace what the person already typed or pasted: the draft only fills boxes that are empty
+                    if (!rec.steps.length) document.getElementById('mySteps').value = (d.draft.steps || []).map(function (s, i) { return (i + 1) + '. ' + s; }).join('\n');
+                    if (!rec.notes.length) document.getElementById('myNotes').value = (d.draft.notes || []).join('\n');
                 }
-                myDirty = false;
+                // If their own steps or notes were kept, the built recipe may hold the draft's wording instead,
+                // so Save rebuilds it from the text boxes (one quick cost check) rather than trusting this draft
+                const kept = !!(d.draft && (rec.steps.length || rec.notes.length));
+                myDirty = kept;
                 myRenderSuggest(d.suggestedNames);
                 myRenderCost(d.recipe);
-                myStatus(assist ? 'Draft ready. Edit anything you like, then save.' : 'Cost updated.');
+                myStatus(assist
+                    ? (kept ? 'Draft ready. Your own ' + (rec.steps.length && rec.notes.length ? 'steps and notes were' : rec.steps.length ? 'steps were' : 'notes were') + ' kept as you wrote them. Edit anything you like, then save.' : 'Draft ready. Edit anything you like, then save.')
+                    : 'Cost updated.');
             } catch (e) {
                 myError(e);
             } finally {
