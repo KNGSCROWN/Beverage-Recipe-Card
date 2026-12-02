@@ -3065,9 +3065,15 @@
             document.getElementById('myCat').value = 'auto';
             document.getElementById('myIngRows').innerHTML = '';
             for (let i = 0; i < 3; i++) myAddRow();
-            document.getElementById('mySuggest').classList.add('hidden');
-            document.getElementById('myCost').classList.add('hidden');
+            const sug = document.getElementById('mySuggest'), cost = document.getElementById('myCost');
+            sug.innerHTML = ''; sug.classList.add('hidden');
+            cost.innerHTML = ''; cost.classList.add('hidden');
             myBuilt = null; myDirty = true;
+            // Back to a clean form, ready for the next recipe
+            const box = document.getElementById('myModal');
+            if (box) box.scrollTop = 0;
+            const nm = document.getElementById('myName');
+            if (nm) setTimeout(function () { try { nm.focus(); } catch (e) {} }, 0);
         }
         async function mySave() {
             if (myBusy) return;
@@ -3087,10 +3093,12 @@
             myStatus('Saving to the sheet...');
             try {
                 const data = await aiCall({ action: 'save', recipe: myBuilt.raw }, 60000);
-                showToast('✅ Saved as tab "' + data.tab + '" in Master BRC');
-                fetchRecipes(true);
+                const tab = (data && data.tab) || rec.name;
+                // The recipe is saved: clear the form and preview first, so nothing below can leave the old draft on screen
                 myReset();
-                myStatus('Saved as tab "' + data.tab + '". You can add another recipe.');
+                myStatus('Saved as tab "' + tab + '". You can add another recipe.');
+                try { showToast('✅ Saved as tab "' + tab + '" in Master BRC'); } catch (e) {}
+                try { Promise.resolve(fetchRecipes(true)).catch(function () {}); } catch (e) {}
             } catch (e) {
                 myError(e);
             } finally {
