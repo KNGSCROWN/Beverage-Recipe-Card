@@ -3277,6 +3277,13 @@
             const rec = myCollect();
             if (!rec.name) { myStatus('Give the drink a name first, or tap Draft to get name ideas.', true); return; }
             if (!rec.ingredients.length) { myStatus('Add at least one ingredient with an amount.', true); return; }
+            // A link was typed but is not a usable web address: say so instead of quietly saving without a picture
+            const typedLink = (document.getElementById('myImgUrl').value || '').trim();
+            if (typedLink && !myImageUrl()) {
+                myStatus('The image link is not a valid web address. It must start with https:// and have no spaces. Fix it or clear the box, then save again.', true);
+                document.getElementById('myImgUrl').focus();
+                return;
+            }
             if (!getAdminKey()) { openAdminLock(function () { mySave(); }); return; }
             if (myDirty || !myBuilt) {
                 await myRun(false);
@@ -3284,7 +3291,8 @@
             }
             const left = (myBuilt.warnings || []).filter(function (w) { return /^Not in your ingredient list/.test(w); });
             const msg = (left.length ? 'These will NOT be saved because they are not in your ingredient list:\n' + left.join('\n') + '\n\n' : '') +
-                'Add "' + rec.name + ' (' + rec.temp + ', ' + rec.size + ')" as a new recipe tab in your Master BRC sheet?';
+                'Add "' + rec.name + ' (' + rec.temp + ', ' + rec.size + ')" as a new recipe tab in your Master BRC sheet?\n\n' +
+                (myImageUrl() ? 'The picture link will be sent with it and placed in cell G2.' : 'No picture link entered: the tab will have no picture.');
             if (!confirm(msg)) return;
             myBusyUi(true);
             myStatus('Saving to the sheet...');
@@ -3296,7 +3304,11 @@
                 if (img) saveImageOverride(tab, img);
                 // The recipe is saved: clear the form and preview first, so nothing below can leave the old draft on screen
                 myReset();
-                myStatus('Saved as tab "' + tab + '". You can add another recipe.');
+                const ir = data && data.image;
+                if (img && ir && ir.status === 'error') myStatus('Saved as tab "' + tab + '", but the picture could not be added to the sheet: ' + ir.message + ' You can insert it into cell G2 by hand. You can add another recipe.', true);
+                else if (img && ir && ir.status === 'ok') myStatus('Saved as tab "' + tab + '" with its picture. You can add another recipe.');
+                else if (img) myStatus('Saved as tab "' + tab + '". The picture link was sent, but your sheet script did not confirm it (it may need the new version). You can add another recipe.', true);
+                else myStatus('Saved as tab "' + tab + '". You can add another recipe.');
                 try { showToast('✅ Saved as tab "' + tab + '" in Master BRC'); } catch (e) {}
                 try { Promise.resolve(fetchRecipes(true)).catch(function () {}); } catch (e) {}
             } catch (e) {
