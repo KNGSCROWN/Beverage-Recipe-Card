@@ -583,6 +583,26 @@
                         </div>
                     </div>
 
+                    <div class="mt-5">
+                        <div class="flex items-center justify-between gap-2 flex-wrap mb-1">
+                            <p class="block text-xs font-semibold text-coffee-800 dark:text-coffee-100">Drink image <span class="font-normal text-gray-500 dark:text-coffee-200">(optional)</span></p>
+                            <div class="flex gap-2">
+                                <select id="myImgLook" onchange="myBuildImagePrompt(true)" class="pill" aria-label="Drink look"><option value="auto">Look: auto</option><option value="mixed">Look: mixed together</option><option value="layered">Look: layered</option></select>
+                                <button type="button" onclick="myBuildImagePrompt(true)" class="pill">🖼 Build image description</button>
+                                <button type="button" onclick="myCopyImagePrompt()" class="pill">Copy</button>
+                            </div>
+                        </div>
+                        <textarea id="myImgPrompt" rows="5" class="w-full px-3 py-2 bg-white dark:bg-coffee-900/60 border border-coffee-200 dark:border-coffee-700 rounded-xl text-sm focus:ring-2 focus:ring-amber-400 outline-none dark:text-white" placeholder="Tap Build to write a picture description from your ingredients and steps. Paste it into any image tool, then paste the link of the finished picture below."></textarea>
+                        <p class="text-[11px] text-gray-500 dark:text-coffee-200 mt-1">Tip: make 3 or 4 versions and pick the one whose layers match your steps.</p>
+                        <div class="mt-3 flex items-start gap-3">
+                            <div class="flex-1">
+                                <label for="myImgUrl" class="block text-xs font-semibold text-coffee-800 dark:text-coffee-100 mb-1">Image link <span class="font-normal text-gray-500 dark:text-coffee-200">(the web address of the finished picture)</span></label>
+                                <input id="myImgUrl" type="url" inputmode="url" oninput="myImgPreview()" placeholder="https://..." class="w-full px-3 py-2 bg-white dark:bg-coffee-900/60 border border-coffee-200 dark:border-coffee-700 rounded-xl text-sm focus:ring-2 focus:ring-amber-400 outline-none dark:text-white">
+                            </div>
+                            <div id="myImgPrev" class="hidden w-24 h-24 shrink-0 rounded-xl overflow-hidden border border-coffee-200 dark:border-coffee-700 bg-white text-[10px] text-gray-500 flex items-center justify-center text-center"></div>
+                        </div>
+                    </div>
+
                     <div class="mt-4 flex flex-wrap items-center gap-2">
                         <button id="myDraftBtn" type="button" onclick="myRun(true)" class="btn-solid">✨ Draft steps, notes &amp; names</button>
                         <button id="myCostBtn" type="button" onclick="myRun(false)" class="pill">💰 Check cost</button>
@@ -870,6 +890,8 @@
 
         // Hide duplicate/copy tabs coming from the sheet
         function cleanList(list) {
+            const ov = imageOverrides();
+            list.forEach(function (r) { if (!r.image && r.sheetName && ov[r.sheetName]) r.image = ov[r.sheetName]; });
             return list.filter(r => !/^copy of /i.test(r.sheetName || r.name || ''));
         }
 
@@ -3028,6 +3050,179 @@
                 '<p class="text-[11px] text-gray-500 dark:text-coffee-200 mt-3">Costs use your sheet prices. Items shown here are what will be saved, with the right cup added.</p>';
             box.classList.remove('hidden');
         }
+        /* ===== Drink image: description built from the recipe, plus a link to the finished picture ===== */
+        const MY_FLAVOR_LOOK = [
+            [/white chocolate/, 'ivory'], [/chocolate|chococity|cocoa|mocha/, 'dark chocolate-brown'],
+            [/caramel/, 'golden caramel'], [/brown sugar|kuromisu/, 'dark amber'],
+            [/mixed berr|berry/, 'deep purple-red'], [/strawberry/, 'pink-red'],
+            [/banana/, 'pale yellow'], [/mango/, 'bright orange'], [/passion/, 'golden-yellow'],
+            [/grapefruit/, 'pink-orange'], [/lemon/, 'pale yellow'], [/honey/, 'golden']
+        ];
+        const MY_PROPS = [
+            [/coffee|espresso/, 'a few coffee beans'], [/matcha/, 'a small pile of green matcha powder'], [/strawberr/, 'fresh strawberries'],
+            [/mixed berr|berry/, 'fresh raspberries and blueberries'], [/banana/, 'a banana'], [/mango/, 'fresh mango pieces'],
+            [/passion/, 'a halved passionfruit'], [/grapefruit/, 'grapefruit wedges'], [/lemon/, 'a lemon slice'], [/coconut/, 'a halved coconut'],
+            [/hazelnut|toffee ?nut/, 'a few hazelnuts'], [/almond/, 'a few almonds'], [/caramel|butterscotch/, 'a caramel candy'],
+            [/white chocolate/, 'white chocolate pieces'], [/chocolate|chococity|cocoa/, 'chocolate pieces'], [/vanilla/, 'a vanilla pod']
+        ];
+        function myIngRole(n) {
+            if (/\bice\b/.test(n) && !/cream/.test(n)) return 'ice';
+            if (/coconut water|soda water|sparkling/.test(n)) return 'liquid';
+            if (/^(filtered|hot|cold) ?(hot )?water|^water/.test(n)) return 'water';
+            if (/milk/.test(n)) return 'milk';
+            if (/coffee|espresso/.test(n)) return 'coffee';
+            if (/matcha/.test(n)) return 'matcha';
+            if (/\btea\b/.test(n)) return 'tea';
+            if (/whipped cream|cream cheese|foam/.test(n)) return 'foam';
+            if (/sauce/.test(n)) return 'sauce';
+            if (/syrup/.test(n)) return 'syrup';
+            if (/puree|purée/.test(n)) return 'puree';
+            if (/powder/.test(n)) return 'powder';
+            return 'other';
+        }
+        function myLook(n) { for (let i = 0; i < MY_FLAVOR_LOOK.length; i++) if (MY_FLAVOR_LOOK[i][0].test(n)) return MY_FLAVOR_LOOK[i][1]; return ''; }
+        const MY_STOP = /^(powder|syrup|sauce|puree|purée|tea|milcasa|fullcream|full|filtered|kokoroen|kawami|uji|100|100%|classic|plant|the|and|with|of|premium|hot|cold|water|ground|beans|\(beans\)|low|fat|longbeach|pct|3\.5%|1\.5%)$/;
+        function myTokens(n) { return n.replace(/[()]/g, ' ').split(/\s+/).filter(function (w) { return w.length > 2 && !MY_STOP.test(w); }); }
+        function myMentioned(c, text) {
+            const toks = myTokens(c.n).filter(function (t) { return c.role === 'milk' || t !== 'milk'; });
+            if (c.role === 'coffee') toks.push('espresso', 'shot');
+            if (c.role === 'milk' && !toks.length) toks.push('milk');
+            if (c.role === 'ice') toks.push('ice');
+            if (!toks.length) return false;
+            return new RegExp('\\b(' + toks.map(function (t) { return t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }).join('|') + ')', 'i').test(text);
+        }
+        function myDedupe(t) { const seen = {}; return t.split(/\s+/).filter(function (w) { const k = w.toLowerCase(); if (seen[k]) return false; seen[k] = 1; return true; }).join(' '); }
+        function myImagePrompt(rec, opts) {
+            const mode = (opts && opts.mode) || 'auto';   // auto | mixed | layered
+            const hot = /hot/i.test(rec.temp || '');
+            const stepList = (rec.steps || []).map(function (x) { return String(x).toLowerCase(); });
+            const steps = stepList.join(' ');
+            const name = (rec.name || 'the drink').replace(/\s+/g, ' ').trim();
+            const plain = function (nm) {
+                let x = nm.replace(/^(milcasa|kokoroen|kawami 100 uji|kawami|longbeach)\s+/i, '').replace(/^milk plant\s+/i, '').replace(/^classic\s+/i, '').replace(/fullcream/i, 'full-cream');
+                if (/milk/i.test(x)) x = x.replace(/\s*\d+(\.\d+)?\s*(%|pct\.?)/i, '');
+                return x;
+            };
+            const comps = (rec.ingredients || []).map(function (i) {
+                const nm = plain(smallIngName(i.item)).toLowerCase();
+                return { name: plain(smallIngName(i.item)), n: nm, role: myIngRole(nm), look: myLook(nm), inFoam: false, step: -1 };
+            });
+            comps.forEach(function (c) { for (let k = 0; k < stepList.length; k++) if (myMentioned(c, stepList[k])) { c.step = k; break; } });
+            // Anything your steps whip, blend or whisk into a foam belongs to the foam on top, not to its own layer
+            stepList.forEach(function (st) {
+                if (/foam|whip|froth|cream cheese|cloud/.test(st) && /\b(mix|blend|whisk|shake|combine|froth|whip|stir)/.test(st))
+                    comps.forEach(function (c) { if (['ice', 'coffee', 'matcha', 'tea'].indexOf(c.role) < 0 && myMentioned(c, st)) c.inFoam = true; });
+            });
+            comps.forEach(function (c) { if (c.role === 'foam') c.inFoam = true; });
+            const of = function (roles, foamToo) { return comps.filter(function (c) { return roles.indexOf(c.role) >= 0 && (foamToo || !c.inFoam); }); };
+            const lc = function (arr) { return arr.map(function (c) { return c.name.toLowerCase(); }).join(', ').replace(/, ([^,]*)$/, ' and $1'); };
+            const withLook = function (c) { return myDedupe((c.look ? c.look + ' ' : '') + c.name.toLowerCase()); };
+            const milk = of(['milk'])[0], shot = of(['coffee', 'matcha', 'tea'], true)[0];
+            const liquid = of(['liquid'])[0];
+            const drizzleStep = function (c) { return stepList.some(function (st) { return /drizzle|criss-?cross|cross-?hatch|lattice/.test(st) && myMentioned(c, st); }); };
+            comps.forEach(function (c) { if (c.role === 'sauce' && (drizzleStep(c) || (/macchiato/i.test(name) && c === comps.filter(function (x) { return x.role === 'sauce'; })[0]))) c.drizzleOnly = true; });
+            const flavors = of(['syrup', 'puree', 'sauce', 'powder']).filter(function (c) { return !c.drizzleOnly; });
+            const foamComps = comps.filter(function (c) { return c.inFoam; });
+            const hasIce = !hot && of(['ice']).length > 0;
+            const drizzle = /drizzle|criss-?cross|cross-?hatch|lattice/.test(steps) || /macchiato/i.test(name);
+            const drizzleC = comps.filter(function (c) { return c.drizzleOnly; })[0] || of(['sauce'], true)[0];
+            // Layers only when the steps clearly build them; stirring or mixing the whole drink means one blended colour
+            const explicitLayers = /\blayer|slowly pour|pour[^.]{0,20}slowly|float|cascade|gradient|on top of the (milk|ice)|over the (milk|ice)/.test(steps);
+            const lastStep = stepList[stepList.length - 1] || '';
+            const stirredAtEnd = /\b(stir|mix|shake|blend|combine)\b/.test(lastStep) && !/foam|whip/.test(lastStep);
+            const wantLayers = mode === 'layered' || (mode === 'auto' && explicitLayers && !stirredAtEnd);
+            const layered = !hot && wantLayers && !!(milk || foamComps.length || liquid || flavors.length);
+            const shotLook = shot ? (shot.role === 'matcha' ? 'vivid green matcha' : shot.role === 'tea' ? 'amber tea' : 'dark espresso') : '';
+            const foamText = foamComps.length ? 'a thick white foam made from ' + lc(foamComps) : '';
+            const size = rec.size ? ' (' + rec.size + ' serving)' : '';
+            const out = [];
+            out.push('A professional food-photography image of ' + name + size + ', ' + (hot
+                ? 'served hot in a clear glass mug with a handle, with soft steam rising.'
+                : 'served iced in a tall clear cup with a straw.'));
+            const look = [];
+            const colorOf = function () {
+                if (shot && shot.role === 'matcha') return 'green';
+                if (shot && shot.role === 'tea') return milk ? 'creamy amber-tan' : 'amber';
+                if (shot) {
+                    const dark = flavors.some(function (c) { return /chocolate-brown/.test(c.look || '') && !/white/.test(c.n); });
+                    return milk ? (dark ? 'rich chocolate-coffee brown' : 'creamy light coffee-tan') : 'dark espresso-brown';
+                }
+                return (flavors.filter(function (c) { return c.look; })[0] || {}).look || 'light creamy';
+            };
+            if (hot) {
+                if (shot && milk) look.push('The drink is a smooth, evenly mixed ' + colorOf() + ' blend of ' + (shot.role === 'coffee' ? 'espresso' : shot.name.toLowerCase()) + ' and steamed milk' + (flavors.length ? ', flavored with ' + lc(flavors) : '') + ', with a thin layer of microfoam on top' + (/macchiato/i.test(name) ? ', clearly layered with espresso marking the foam' : ', finished with simple latte art') + '.');
+                else if (shot) look.push('The mug holds ' + (shot.role === 'coffee' ? 'dark espresso-based coffee with a golden crema' : 'a ' + shot.name.toLowerCase()) + (flavors.length ? ', flavored with ' + lc(flavors) : '') + '.');
+                else if (milk) look.push('The mug holds creamy steamed milk with soft microfoam' + (flavors.length ? ', flavored with ' + lc(flavors) : '') + '.');
+                if (foamText) look.push('Topped with ' + foamText + '.');
+            } else if (layered) {
+                // Flavorings added in the same step as the milk are mixed into the milk; those added with the shot are mixed into the shot
+                const inMilk = [], inShot = [], bottom = [];
+                flavors.forEach(function (c) {
+                    if (milk && c.step >= 0 && c.step === milk.step) inMilk.push(c);
+                    else if (shot && c.step >= 0 && c.step === shot.step) inShot.push(c);
+                    else bottom.push(c);
+                });
+                const L = [];
+                if (bottom.length) L.push('a ' + bottom.map(withLook).join(' and ') + ' layer');
+                if (liquid) L.push('a clear ' + liquid.name.toLowerCase() + ' layer');
+                if (milk) L.push('a milk layer' + (inMilk.length ? ' with ' + lc(inMilk) + ' mixed in' : ''));
+                if (shot) L.push('a ' + shotLook + ' layer' + (inShot.length ? ' with ' + lc(inShot) + ' mixed in' : '') + ' on top, poured gently');
+                if (foamText) L.push(foamText + ' as the top layer');
+                look.push('Layers from bottom to top: ' + L.join(', then ') + '. Keep the layers natural with soft edges, not exaggerated.' + (hasIce ? ' Ice cubes are spread through the cup and sit at the top; they are not a separate band.' : ''));
+            } else {
+                const parts = [];
+                if (shot) parts.push(shot.role === 'coffee' ? 'espresso' : shot.name.toLowerCase());
+                if (milk) parts.push('full-cream milk');
+                else if (liquid) parts.push(liquid.name.toLowerCase());
+                else if (of(['water']).length) parts.push('water');
+                flavors.forEach(function (c) { parts.push(c.name.toLowerCase()); });
+                look.push('The drink is one smooth, evenly mixed ' + colorOf() + ' color, made of ' + parts.join(', ').replace(/, ([^,]*)$/, ' and $1') + ' stirred together' + (hasIce ? ', with clear ice cubes visible in the cup' : '') + '. It is not layered.');
+                if (foamText) look.push('It is topped with ' + foamText + '.');
+            }
+            if (drizzle) look.push('A ' + (drizzleC && drizzleC.look ? drizzleC.look + ' ' : '') + 'sauce drizzle in a crisscross pattern on top.');
+            out.push(look.join(' '));
+            const props = [];
+            MY_PROPS.forEach(function (pr) { if (comps.some(function (c) { return pr[0].test(c.n); })) props.push(pr[1]); });
+            if (props.length) out.push('Beside the cup, outside of it: ' + props.slice(0, 4).join(', ') + '.');
+            out.push('Plain white seamless background, soft natural daylight, shallow depth of field. The whole cup is centered and fully visible with some space above and below it. Landscape 4:3, realistic, appetizing menu photo.');
+            out.push('Use only these ingredients: ' + comps.filter(function (c) { return c.role !== 'water'; }).map(function (c) { return c.name.toLowerCase(); }).join(', ') + '. Do not add extra toppings, garnish or colors. ' + (hot ? 'No ice cubes. ' : '') + 'No text, logos, labels, hands or watermark.');
+            return out.join('\n\n');
+        }
+        function myBuildImagePrompt(notify) {
+            const rec = myCollect();
+            if (!rec.ingredients.length) { if (notify) myStatus('Add at least one ingredient with an amount first.', true); return; }
+            document.getElementById('myImgPrompt').value = myImagePrompt(rec, { mode: document.getElementById('myImgLook').value });
+            if (notify) myStatus('Image description built from your ingredients and steps. Edit it if you like.');
+        }
+        async function myCopyImagePrompt() {
+            const t = document.getElementById('myImgPrompt');
+            if (!t.value.trim()) myBuildImagePrompt(true);
+            if (!t.value.trim()) return;
+            try { await navigator.clipboard.writeText(t.value); }
+            catch (e) { t.select(); try { document.execCommand('copy'); } catch (e2) {} }
+            try { showToast('Image description copied'); } catch (e) {}
+        }
+        function myImageUrl() {
+            const v = (document.getElementById('myImgUrl').value || '').trim();
+            return /^https?:\/\/\S+$/i.test(v) ? v : '';
+        }
+        function myImgPreview() {
+            const box = document.getElementById('myImgPrev'), v = myImageUrl();
+            if (!v) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+            box.classList.remove('hidden');
+            box.innerHTML = '';
+            const im = new Image();
+            im.alt = ''; im.referrerPolicy = 'no-referrer'; im.className = 'w-full h-full object-cover';
+            im.onerror = function () { box.textContent = 'Cannot load this link'; };
+            im.src = v;
+            box.appendChild(im);
+        }
+        // Remembered on this browser by tab name, so the picture shows even if the sheet has no image cell for it yet
+        function imageOverrides() { try { return JSON.parse(localStorage.getItem('bc_image_overrides') || '{}') || {}; } catch (e) { return {}; } }
+        function saveImageOverride(tab, url) {
+            if (!tab || !url) return;
+            try { const all = imageOverrides(); all[tab] = url; localStorage.setItem('bc_image_overrides', JSON.stringify(all)); } catch (e) {}
+        }
         async function myRun(assist) {
             if (myBusy) return;
             const rec = myCollect();
@@ -3045,6 +3240,7 @@
                     if (!rec.steps.length) document.getElementById('mySteps').value = (d.draft.steps || []).map(function (s, i) { return (i + 1) + '. ' + s; }).join('\n');
                     if (!rec.notes.length) document.getElementById('myNotes').value = (d.draft.notes || []).join('\n');
                 }
+                if (assist && !document.getElementById('myImgPrompt').value.trim()) myBuildImagePrompt(false);
                 // If their own steps or notes were kept, the built recipe may hold the draft's wording instead,
                 // so Save rebuilds it from the text boxes (one quick cost check) rather than trusting this draft
                 const kept = !!(d.draft && (rec.steps.length || rec.notes.length));
@@ -3065,6 +3261,7 @@
             document.getElementById('myCat').value = 'auto';
             document.getElementById('myIngRows').innerHTML = '';
             for (let i = 0; i < 3; i++) myAddRow();
+            document.getElementById('myImgPrompt').value = ''; document.getElementById('myImgUrl').value = ''; document.getElementById('myImgLook').value = 'auto'; myImgPreview();
             const sug = document.getElementById('mySuggest'), cost = document.getElementById('myCost');
             sug.innerHTML = ''; sug.classList.add('hidden');
             cost.innerHTML = ''; cost.classList.add('hidden');
@@ -3092,8 +3289,11 @@
             myBusyUi(true);
             myStatus('Saving to the sheet...');
             try {
-                const data = await aiCall({ action: 'save', recipe: myBuilt.raw }, 60000);
+                const img = myImageUrl();
+                const raw = (img && myBuilt.raw && typeof myBuilt.raw === 'object') ? Object.assign({}, myBuilt.raw, { image: img }) : myBuilt.raw;
+                const data = await aiCall({ action: 'save', recipe: raw }, 60000);
                 const tab = (data && data.tab) || rec.name;
+                if (img) saveImageOverride(tab, img);
                 // The recipe is saved: clear the form and preview first, so nothing below can leave the old draft on screen
                 myReset();
                 myStatus('Saved as tab "' + tab + '". You can add another recipe.');
