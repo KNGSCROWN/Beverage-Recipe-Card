@@ -3053,10 +3053,33 @@
         function myRowsEmpty() {
             return !Array.prototype.some.call(document.querySelectorAll('#myIngRows .my-item'), function (i) { return i.value.trim(); });
         }
-        function myStepsPasted() { setTimeout(function () { if (myRowsEmpty()) myFillFromSteps(false); }, 50); }
+        function myDetectTempSize(text, foundList) {
+            const said = [];
+            const hasIceItem = (foundList || []).some(function (f) { return /\bice\b/i.test(f.name); });
+            let temp = '';
+            if (hasIceItem || /\b(iced|over ice|on ice|shake|shaker|cold)\b/i.test(text) || /\bice\b/i.test(text)) temp = 'Iced';
+            else if (/\b(steam|steamed|steaming|hot|heat|heated|warm|froth|frothed)\b/i.test(text)) temp = 'Hot';
+            const t = document.getElementById('myTemp');
+            if (temp && t.value !== temp) { t.value = temp; said.push(temp); }
+            let size = '';
+            const re = /(\d+)\s*(?:oz|ounce|ounces)\b/gi;
+            let m;
+            while ((m = re.exec(text)) !== null) size = m[1] + ' oz';
+            const z = document.getElementById('mySize');
+            if (size && z.value !== size && Array.prototype.some.call(z.options, function (o) { return o.value === size; })) { z.value = size; said.push(size); }
+            return said;
+        }
+        function myStepsPasted() {
+            setTimeout(function () {
+                if (myRowsEmpty()) myFillFromSteps(false);
+                else { const said = myDetectTempSize(document.getElementById('mySteps').value, myParseSteps(document.getElementById('mySteps').value)); if (said.length) { myTouch(); myStatus('Set ' + said.join(' and ') + ' from the steps.'); } }
+            }, 50);
+        }
         async function myFillFromSteps(manual) {
             const text = document.getElementById('mySteps').value;
             const found = myParseSteps(text);
+            const said = myDetectTempSize(text, found);
+            if (said.length) myTouch();
             if (!found.length) {
                 if (manual) myStatus('I could not find any amounts like "25g Syrup" in the steps. Write each ingredient with its grams, for example "ADD 25G GRAPEFRUIT SYRUP".', true);
                 return;
@@ -3076,6 +3099,7 @@
             myTouch();
             let msg = 'Filled ' + Math.min(found.length, 9) + ' ingredient' + (found.length === 1 ? '' : 's') + ' from the steps. Please check each name and amount.';
             if (found.length > 9) msg += ' Only the first 9 were added.';
+            if (said.length) msg += ' Set ' + said.join(' and ') + ' from the steps.';
             if (missing.length) msg += ' Not found in your ingredient list: ' + missing.join(', ') + '. Pick the right item from the list in those rows.';
             myStatus(msg, missing.length > 0);
         }
