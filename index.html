@@ -1917,7 +1917,7 @@
                 const zip = (asPng && list.length > 1) ? new window.JSZip() : null;
                 const usedNames = {};
                 const pdf = asPng ? null : new window.jspdf.jsPDF({ orientation: D.orient, unit: 'mm', format: [D.mmW, D.mmH] });
-                const opts = { method: !!withMethod, price: false, note: '' };
+                const opts = { method: !!withMethod, price: false, note: '', focus: 'center' };
                 for (let i = 0; i < list.length; i++) {
                     if (bookCancelled) break;
                     msg.textContent = 'Creating small cards... ' + (i + 1) + ' of ' + list.length;
