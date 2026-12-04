@@ -575,7 +575,8 @@
                     <div class="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
                             <label for="mySteps" class="block text-xs font-semibold text-coffee-800 dark:text-coffee-100 mb-1">Preparation steps <span class="font-normal text-gray-500 dark:text-coffee-200">(one per line)</span></label>
-                            <textarea id="mySteps" rows="7" oninput="myTouch()" placeholder="Write your own, or tap Draft to let the assistant write them." class="w-full px-3 py-2 bg-white dark:bg-coffee-900/60 border border-coffee-200 dark:border-coffee-700 rounded-xl text-sm focus:ring-2 focus:ring-amber-400 outline-none dark:text-white"></textarea>
+                            <textarea id="mySteps" rows="7" oninput="myTouch()" onpaste="myStepsPasted()" placeholder="Write your own, or tap Draft to let the assistant write them." class="w-full px-3 py-2 bg-white dark:bg-coffee-900/60 border border-coffee-200 dark:border-coffee-700 rounded-xl text-sm focus:ring-2 focus:ring-amber-400 outline-none dark:text-white"></textarea>
+                            <button type="button" onclick="myFillFromSteps(true)" class="pill mt-2">🔍 Fill ingredients from steps</button>
                         </div>
                         <div>
                             <label for="myNotes" class="block text-xs font-semibold text-coffee-800 dark:text-coffee-100 mb-1">Barista notes &amp; quality checks <span class="font-normal text-gray-500 dark:text-coffee-200">(one per line)</span></label>
@@ -3011,6 +3012,74 @@
                 notes: myLines('myNotes')
             };
         }
+
+        /* ===== Read ingredients and grams out of the preparation steps ===== */
+        const ST_STOP = new Set(['chilled','brewed','fresh','cold','hot','warm','of','the','a','an','and','fine','freshly','pure']);
+        function stTokens(t) {
+            return String(t || '').toLowerCase().replace(/\([^)]*\)/g, ' ').replace(/[^a-z0-9% ]+/g, ' ').split(/\s+/)
+                .filter(function (w) { return w && !ST_STOP.has(w); }).map(function (w) { return w.length > 3 ? w.replace(/s$/, '') : w; });
+        }
+        function myCatalogNames() {
+            return Array.prototype.map.call(document.querySelectorAll('#aiIngList option'), function (o) { return o.value; });
+        }
+        function myBestMatch(name, catalog) {
+            const q = stTokens(name);
+            if (!q.length) return '';
+            let best = '', bestScore = 0;
+            catalog.forEach(function (c) {
+                const ct = stTokens(c);
+                if (!ct.length) return;
+                const inter = q.filter(function (w) { return ct.indexOf(w) >= 0; }).length;
+                if (!inter) return;
+                const union = q.length + ct.length - inter;
+                let score = inter / union;
+                if (inter === q.length) score += 0.25;      // everything written in the steps is in the list name
+                if (inter === ct.length) score += 0.15;     // everything in the list name is in the steps
+                if (score > bestScore) { bestScore = score; best = c; }
+            });
+            return bestScore >= 0.5 ? best : '';
+        }
+        function myParseSteps(text) {
+            const out = [];
+            const re = /(\d+(?:\.\d+)?)\s*(?:g|gm|gms|gram|grams)\b\.?\s+(?:of\s+)?([A-Za-z0-9%'()\/\- ]+?)(?=\s+(?:and|into|in|to|with|for|on|over|then|at|from|using|until|before|after|inside)\b|[,.;:\n]|\s*&|\s*\+|$)/gi;
+            let m;
+            while ((m = re.exec(text)) !== null) {
+                const amount = parseFloat(m[1]);
+                const name = m[2].trim();
+                if (amount > 0 && name) out.push({ amount: amount, name: name });
+            }
+            return out;
+        }
+        function myRowsEmpty() {
+            return !Array.prototype.some.call(document.querySelectorAll('#myIngRows .my-item'), function (i) { return i.value.trim(); });
+        }
+        function myStepsPasted() { setTimeout(function () { if (myRowsEmpty()) myFillFromSteps(false); }, 50); }
+        async function myFillFromSteps(manual) {
+            const text = document.getElementById('mySteps').value;
+            const found = myParseSteps(text);
+            if (!found.length) {
+                if (manual) myStatus('I could not find any amounts like "25g Syrup" in the steps. Write each ingredient with its grams, for example "ADD 25G GRAPEFRUIT SYRUP".', true);
+                return;
+            }
+            if (manual && !myRowsEmpty() && !confirm('Replace the ingredients you already entered with the ' + found.length + ' found in the steps?')) return;
+            if (!aiCatalogLoaded) { try { await aiLoadCatalog(); } catch (e) {} }
+            const catalog = myCatalogNames();
+            const rows = document.getElementById('myIngRows');
+            rows.innerHTML = '';
+            const missing = [];
+            found.slice(0, 9).forEach(function (f) {
+                const hit = catalog.length ? myBestMatch(f.name, catalog) : '';
+                if (!hit) missing.push(f.name);
+                myAddRow(hit || f.name, f.amount);
+            });
+            while (rows.children.length < 3) myAddRow();
+            myTouch();
+            let msg = 'Filled ' + Math.min(found.length, 9) + ' ingredient' + (found.length === 1 ? '' : 's') + ' from the steps. Please check each name and amount.';
+            if (found.length > 9) msg += ' Only the first 9 were added.';
+            if (missing.length) msg += ' Not found in your ingredient list: ' + missing.join(', ') + '. Pick the right item from the list in those rows.';
+            myStatus(msg, missing.length > 0);
+        }
+
         function myBusyUi(on) {
             myBusy = on;
             ['myDraftBtn', 'myCostBtn', 'mySaveBtn'].forEach(function (id) {
