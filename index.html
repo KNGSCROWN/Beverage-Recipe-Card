@@ -3371,7 +3371,7 @@
                 const upload = myImgData, link = upload ? '' : myImageUrl(), img = upload || link;
                 let raw = myBuilt.raw;
                 if (img && raw && typeof raw === 'object') raw = Object.assign({}, raw, upload ? { imageData: upload } : { image: link });
-                const data = await aiCall({ action: 'save', recipe: raw }, 90000);
+                const data = await aiCall({ action: 'save', recipe: raw }, 240000);
                 const tab = (data && data.tab) || rec.name;
                 if (link || (upload && upload.length < 400000)) saveImageOverride(tab, img);
                 // The recipe is saved: clear the form and preview first, so nothing below can leave the old draft on screen
@@ -3384,7 +3384,10 @@
                 try { showToast('✅ Saved as tab "' + tab + '" in Master BRC'); } catch (e) {}
                 try { Promise.resolve(fetchRecipes(true)).catch(function () {}); } catch (e) {}
             } catch (e) {
-                myError(e);
+                if (e && e.name === 'AbortError') {
+                    myStatus('The sheet is taking longer than usual. It may still have saved: look at the tabs at the bottom of your Master BRC sheet for \"' + rec.name + '\" before you press Save again, or you may get a duplicate.', true);
+                    try { Promise.resolve(fetchRecipes(true)).catch(function () {}); } catch (e2) {}
+                } else myError(e);
             } finally {
                 myBusyUi(false);
             }
@@ -3431,7 +3434,7 @@
             r.saving = true;
             aiRefreshCard(i);
             try {
-                const data = await aiCall({ action: 'save', recipe: r.raw }, 60000);
+                const data = await aiCall({ action: 'save', recipe: r.raw }, 240000);
                 r.savedTab = data.tab;
                 const sheetMenu = data.sheet ? parseMoney(data.sheet.menuPrice) : null;
                 const mine = parseMoney(r.menuPrice);
