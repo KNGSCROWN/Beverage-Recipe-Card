@@ -3016,7 +3016,7 @@
         /* ===== Read ingredients and grams out of the preparation steps ===== */
         const ST_STOP = new Set(['chilled','brewed','fresh','cold','hot','warm','of','the','a','an','and','fine','freshly','pure']);
         function stTokens(t) {
-            return String(t || '').toLowerCase().replace(/\([^)]*\)/g, ' ').replace(/[^a-z0-9% ]+/g, ' ').split(/\s+/)
+            return String(t || '').toLowerCase().replace(/\([^)]*\)/g, ' ').replace(/\bfull\s+cream\b/g, 'fullcream').replace(/[^a-z0-9% ]+/g, ' ').split(/\s+/)
                 .filter(function (w) { return w && !ST_STOP.has(w); }).map(function (w) { return w.length > 3 ? w.replace(/s$/, '') : w; });
         }
         function myCatalogNames() {
@@ -3045,7 +3045,9 @@
             let m;
             while ((m = re.exec(text)) !== null) {
                 const amount = parseFloat(m[1]);
-                const name = m[2].trim();
+                let name = m[2].trim();
+                // drop how-to words that follow the ingredient: "MILK SLOWLY", "SYRUP GENTLY", "TEA WELL"
+                name = name.replace(/(?:\s+(?:[a-z]+ly|well|again|first|last|together|aside))+$/i, '').trim();
                 if (amount > 0 && name) out.push({ amount: amount, name: name });
             }
             return out;
